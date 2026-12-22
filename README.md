@@ -102,3 +102,56 @@ python examples/closed_loop.py --viewer
 `quadrotor.control` 提供数值状态、目标、控制参数和可独立使用的角速度、姿态、定高及水平位置层；`quadrotor.closed_loop.ClosedLoop` 将控制器连接到仿真，每物理步传入上一步 L1 分配残差。复位使用 `loop.reset(initial)`，目标用世界位置（m）及偏航（rad）构造 `Reference`。默认物理步 0.0005 s，位置和高度、姿态、角速度分别以 100、250、1000 Hz 更新。推力和力矩分别以 N、N·m 表示。
 
 默认质量 0.695 kg，重力 9.81 m/s²，最大倾角 0.5 rad、角速度 (3,3,2) rad/s、力矩 (0.35,0.35,0.08) N·m、总推力 15 N。位置环 P/D 增益为 2/2.5，定高 P/D/I 为 4/3/0.2，姿态 P 为 (5,5,3)，角速度 P/I/D 为 (0.025,0.025,0.015)/(0.004,0.004,0.002)/(0,0,0)。这些是仿真整定值，不是实机标定；仅验证小扰动恢复，未证明大范围飞行稳定性。
+
+## 可重复实验
+
+比较名义模型与固定质量偏差、命令延迟：
+
+```bash
+python examples/compare_uncertainty.py
+```
+
+`Uncertainty` 配置 L4 的质量比例、0 到 1（不含零）的电压比例、四桨系数比例及整步命令延迟。电压比例线性缩放最高转速是简化假设，非电池放电模型；名义分配器不知道实际电压限幅，控制器可能因此持续积分。实验记录名义和实际载荷及延迟前后命令。
+
+比较真值反馈与理想化状态测量反馈：
+
+```bash
+python examples/compare_feedback.py
+```
+
+`SensorConfig` 可设置采样周期、种子、位置/速度/姿态旋转向量/角速度的固定偏置及独立高斯噪声标准差；采样周期须为物理步的整数倍。估计器仅保持最新直接状态测量，不是 IMU 或导航融合模型，参数与结果不代表实机精度。实验仍保留独立真值用于评价。
+
+比较 L2 与 L3 的静风和侧风响应：
+
+```bash
+python examples/compare_wind.py
+```
+
+L3 在世界坐标下按 `−c‖v−wind‖(v−wind)` 于质心施加阻力，默认 `c=0.1 kg/m` 为未标定假设。每步使用步前质心速度，与已有机体外力叠加；气动力与旋翼载荷分别记录。
+
+比较瞬时旋翼 L1 与一阶电机 L2 的高度阶跃响应：
+
+```bash
+python examples/compare_motors.py
+```
+
+L2 默认时间常数 0.05 s 为仿真假设，非实测值；通过 `Simulation(level="L2", motor_tau=...)` 配置，`reset(motor_speeds=(...))` 指定四桨初速。每步按一阶方程的精确解更新转速，采用步末转速产生该物理步恒定载荷。电机滞后与静态分配限幅分别记录。
+
+```bash
+python examples/experiment.py /tmp/quadrotor-experiment.json
+```
+
+该无窗口示例在 1 s 时将世界 X 目标从 0 阶跃到 0.3 m，记录每物理步的步前真值、参考、请求、分配与施加载荷及旋翼限幅，并输出指标。JSON 可通过 `quadrotor.experiment.load_result` 重载；场景和控制器参数、软件版本、坐标系及单位随结果保存。
+
+位置 RMS 是所有步前样本的三维位置误差模平方均值的平方根，不含末状态。单轴超调以 m 表示；调节时间要求自进入指定绝对误差带后直到最后样本均在带内，且满足最短驻留时间，属于有限观测窗口内的结果。无阶跃、多阶跃、未调节或窗口不足返回空值和原因。实际控制用量分别为推力及各轴力矩的绝对值对时间积分，单位为 N·s 和 N·m·s。比较实验时应保持共同初态、参考、控制器和时序一致。
+
+### 可选 C++ 角速度内环
+
+Linux x86-64 上需要 C++17 编译器。原生层只替换机体角速度 PID，位置、定高、姿态和调度仍由 Python 实现；纯 Python 运行无需编译或加载动态库。
+
+```bash
+c++ -std=c++17 -O2 -fPIC -shared -fno-fast-math src/quadrotor/native/rate_controller.cpp -o /tmp/libquadrotor_rate.so
+PYTHONPATH=src .venv/bin/python examples/native_closed_loop.py /tmp/libquadrotor_rate.so
+```
+
+`NativeRateController` 显式接收共享库路径，可注入 `CascadedController(rate_controller=...)`；调用方负责关闭实例（推荐 `with`）。控制命令计算失败会回滚控制器及传感器状态；物理推进失败不保证回滚。C ABI 定义见 `src/quadrotor/native/rate_controller.h`，其他平台尚未验证。

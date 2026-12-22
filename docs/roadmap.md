@@ -7,12 +7,12 @@
 | 已实现 | build-simulation-foundation | L0 解析测试通过，桌面与无窗口逐步轨迹一致 |
 | 已实现 | add-rotor-dynamics | 在 L0 上引入 L1，验证分配、旋向、饱和及悬停 |
 | 已实现 | add-cascaded-pid-controller | 基于 L1 逐层验证角速度、姿态、定高和位置恢复 |
-| 下一步 | add-experiment-framework | 用基准控制器重放轨迹，输出误差、超调、调节时间和控制用量 |
-| 规划 | add-motor-dynamics | 在统一实验中比较 L1 与 L2 的阶跃响应 |
-| 规划 | add-aerodynamics | 对比 L3 静风、侧风与高速轨迹 |
-| 规划 | add-sensor-models | 接入测量和估计器，对比真值反馈与估计反馈 |
-| 规划 | add-system-uncertainty | 完善 L4，评估电压、时延、质量和电机差异的影响 |
-| 规划 | add-cpp-controller-support | 控制接口稳定后即可并行推进，对照 Python 与 C++ 的逐步输出 |
+| 已实现 | add-experiment-framework | 用基准控制器重放轨迹，输出误差、超调、调节时间和控制用量 |
+| 已实现 | add-motor-dynamics | 在统一实验中比较 L1 与 L2 的阶跃响应 |
+| 已实现 | add-aerodynamics | 对比 L3 静风、侧风与高速轨迹 |
+| 已实现 | add-sensor-models | 接入测量和估计器，对比真值反馈与估计反馈 |
+| 已实现 | add-system-uncertainty | 完善 L4，评估电压、时延、质量和电机差异的影响 |
+| 已实现 | add-cpp-controller-support | 可选 C++ 角速度内环与 Python 基准逐步对照；外环仍为 Python |
 
 实验框架稳定后，可用相同场景比较 PID、LQR、几何控制与 MPC。选择算法时先明确替换哪一层，以及哪些内环、执行器限制和采样周期保持一致。
 

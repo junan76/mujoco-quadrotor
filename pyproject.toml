@@ -12,4 +12,4 @@ dependencies = ["mujoco>=3.2,<4", "numpy>=1.24", "glfw>=2.6"]
 test = ["pytest>=8"]
 
 [tool.setuptools.package-data]
-quadrotor = ["*.xml"]
+quadrotor = ["*.xml", "native/*.cpp", "native/*.h"]

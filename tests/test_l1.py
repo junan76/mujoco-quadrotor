@@ -52,6 +52,6 @@ def test_invalid_input_preserves_state():
 
 def test_explicit_level():
     with pytest.raises(ValueError):
-        Simulation(level="L2")
+        Simulation(level="L5")
     with pytest.raises(ValueError):
         Simulation().step_rotors([0]*4)

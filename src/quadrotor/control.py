@@ -1,6 +1,7 @@
 """Engine-independent flight-control primitives; all quantities use SI units."""
 
 from dataclasses import dataclass
+from copy import deepcopy
 
 import numpy as np
 
@@ -90,6 +91,13 @@ class RateController:
         self.integral = np.zeros(3)
         self.previous = None
         self.output = np.zeros(3)
+
+    def snapshot(self):
+        return deepcopy(self.__dict__)
+
+    def restore(self, snapshot):
+        self.__dict__.clear()
+        self.__dict__.update(deepcopy(snapshot))
 
     def update(self, rates, target, dt, residual=(0., 0., 0.)):
         rates = _vector(rates, 3, "rates")
@@ -220,7 +228,8 @@ class CascadedController:
     """Integer-step scheduler. Call once before each physics step."""
 
     def __init__(self, dt=.0005, parameters=ControlParameters(),
-                 position_period=.01, attitude_period=.004, rate_period=.001):
+                 position_period=.01, attitude_period=.004, rate_period=.001,
+                 rate_controller=None):
         self.dt = _positive(dt, "dt")
         self.periods = tuple(_positive(p, "period") for p in
                              (position_period, attitude_period, rate_period))
@@ -231,8 +240,22 @@ class CascadedController:
         self.position = PositionController(parameters)
         self.altitude = AltitudeController(parameters)
         self.attitude = AttitudeController(parameters)
-        self.rate = RateController(parameters)
+        self.rate = RateController(parameters) if rate_controller is None else rate_controller
+        if not all(callable(getattr(self.rate, name, None)) for name in ('update', 'reset', 'snapshot', 'restore')):
+            raise TypeError('rate controller must implement update, reset, snapshot and restore')
         self.reset()
+
+    def snapshot(self):
+        return (deepcopy({k: v for k, v in self.__dict__.items() if k != 'rate'}),
+                self.rate.snapshot())
+
+    def restore(self, snapshot):
+        values, rate_state = snapshot
+        self.rate.restore(rate_state)
+        rate = self.rate
+        self.__dict__.clear()
+        self.__dict__.update(deepcopy(values))
+        self.rate = rate
 
     def reset(self):
         for layer in (self.position, self.altitude, self.attitude, self.rate):
