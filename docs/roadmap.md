@@ -6,8 +6,8 @@
 |---|---|---|
 | 已实现 | build-simulation-foundation | L0 解析测试通过，桌面与无窗口逐步轨迹一致 |
 | 已实现 | add-rotor-dynamics | 在 L0 上引入 L1，验证分配、旋向、饱和及悬停 |
-| 下一步 | add-cascaded-pid-controller | 基于 L1 逐层验证角速度、姿态、定高和位置恢复 |
-| 规划 | add-experiment-framework | 用基准控制器重放轨迹，输出误差、超调、调节时间和控制用量 |
+| 已实现 | add-cascaded-pid-controller | 基于 L1 逐层验证角速度、姿态、定高和位置恢复 |
+| 下一步 | add-experiment-framework | 用基准控制器重放轨迹，输出误差、超调、调节时间和控制用量 |
 | 规划 | add-motor-dynamics | 在统一实验中比较 L1 与 L2 的阶跃响应 |
 | 规划 | add-aerodynamics | 对比 L3 静风、侧风与高速轨迹 |
 | 规划 | add-sensor-models | 接入测量和估计器，对比真值反馈与估计反馈 |

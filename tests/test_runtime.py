@@ -64,6 +64,28 @@ def test_desktop_replay(level, hover):
 
 
 @desktop
+def test_desktop_pid_matches_headless():
+    from quadrotor import State
+    from quadrotor.closed_loop import ClosedLoop
+    from quadrotor.control import Reference
+
+    histories = []
+    for viewer in (False, True):
+        sim = Simulation(level="L1")
+        loop = ClosedLoop(sim)
+        loop.reset(State(position=(.3, -.3, 2.2)))
+        reference = Reference()
+        history = []
+        run(sim, (loop.command(reference) for _ in range(2000)),
+            viewer=viewer, observe=history.append)
+        histories.append(history)
+    assert len(histories[0]) == len(histories[1]) == 2000
+    for expected, actual in zip(*histories):
+        for name in ("position", "quaternion", "velocity", "rates"):
+            assert getattr(actual, name) == pytest.approx(getattr(expected, name), abs=1e-9)
+
+
+@desktop
 def test_desktop_close():
     import glfw
 
