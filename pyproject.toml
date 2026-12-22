@@ -1,0 +1,15 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mujoco-quadrotor"
+version = "0.1.0"
+requires-python = ">=3.10"
+dependencies = ["mujoco>=3.2,<4", "numpy>=1.24", "glfw>=2.6"]
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+
+[tool.setuptools.package-data]
+quadrotor = ["*.xml"]

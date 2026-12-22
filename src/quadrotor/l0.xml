@@ -1,0 +1,37 @@
+<mujoco model="L0 X quadrotor">
+  <option timestep="0.0005" gravity="0 0 -9.81"/>
+  <statistic center="0 0 2" extent="0.6"/>
+  <default>
+    <geom rgba=".13 .19 .26 1"/>
+    <site type="cylinder" size=".0635 .001" rgba=".15 .65 .95 .35"/>
+  </default>
+  <asset>
+    <texture name="grid" type="2d" builtin="checker" width="256" height="256"
+             rgb1=".21 .26 .3" rgb2=".29 .34 .38"/>
+    <material name="floor" texture="grid" texrepeat="2 2" texuniform="true"/>
+  </asset>
+  <worldbody>
+    <light pos="0 0 4"/>
+    <geom type="plane" size="0 0 .05" material="floor" rgba="1 1 1 1"/>
+    <body name="quad" pos="0 0 2">
+      <freejoint/>
+      <inertial pos="0 0 0" mass=".695"
+                diaginertia=".000985518333333333 .001943851666666667 .002689786666666667"/>
+      <geom type="box" size=".075 .025 .025"/>
+      <geom name="nose" type="box" pos=".066 0 0" size=".01 .026 .026" rgba="1 .25 .03 1"/>
+      <geom type="capsule" size=".007" fromto="-.079 -.079 0 .079 .079 0"/>
+      <geom type="capsule" size=".007" fromto="-.079 .079 0 .079 -.079 0"/>
+      <site name="fl" pos=".0788424061 .0788424061 .012"/>
+      <site name="fr" pos=".0788424061 -.0788424061 .012"/>
+      <site name="rl" pos="-.0788424061 .0788424061 .012"/>
+      <site name="rr" pos="-.0788424061 -.0788424061 .012"/>
+      <site name="com" size=".001 .001" rgba="0 0 0 0"/>
+    </body>
+  </worldbody>
+  <actuator>
+    <motor name="thrust" site="com" gear="0 0 1 0 0 0"/>
+    <motor name="roll" site="com" gear="0 0 0 1 0 0"/>
+    <motor name="pitch" site="com" gear="0 0 0 0 1 0"/>
+    <motor name="yaw" site="com" gear="0 0 0 0 0 1"/>
+  </actuator>
+</mujoco>

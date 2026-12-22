@@ -1,0 +1,19 @@
+schema: spec-driven
+githubCopilot:
+  cloudAgent: true
+skillsScope: project
+
+context: |
+  用中文撰写 OpenSpec 正文，保留模板标题、规范关键词和代码标识符。
+  逐级扩展动力学，保留已有等级用于回归。物理量使用 SI 单位，标注坐标系和参数来源，区分实测与估算。
+  控制算法与仿真引擎解耦，接口应允许 Python 和未来的 C++ 控制器使用相同的状态与指令约定。
+  仿真核心必须能在无显示器、无 GPU 环境运行。控制与物理步进使用仿真时间，渲染不得改变轨迹。
+rules:
+  specs:
+    - 以可观测行为描述验收场景，涉及数值结果时给出初始条件、单位和容差。
+  tasks:
+    - 设计或阶段状态变化时，安排更新 docs 中相关文档和 README 入口。
+operations:
+  archive:
+    guidance:
+      - 核对已实现能力与路线图状态，分别报告无窗口与桌面验证结果。
