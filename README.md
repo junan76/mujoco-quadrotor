@@ -103,6 +103,8 @@ python examples/closed_loop.py --viewer
 
 默认质量 0.695 kg，重力 9.81 m/s²，最大倾角 0.5 rad、角速度 (3,3,2) rad/s、力矩 (0.35,0.35,0.08) N·m、总推力 15 N。位置环 P/D 增益为 2/2.5，定高 P/D/I 为 4/3/0.2，姿态 P 为 (5,5,3)，角速度 P/I/D 为 (0.025,0.025,0.015)/(0.004,0.004,0.002)/(0,0,0)。这些是仿真整定值，不是实机标定；仅验证小扰动恢复，未证明大范围飞行稳定性。
 
+多步闭环请使用 `quadrotor.runtime.run_closed_loop(loop, references, viewer=False)`。单步可调用 `loop.step(reference)`，若物理步被拒绝，修正原因后可在原步重试。不要在同一步额外调用 `loop.command()`，它会独立推进控制时钟。
+
 ## 可重复实验
 
 比较名义模型与固定质量偏差、命令延迟：
@@ -145,6 +147,8 @@ python examples/experiment.py /tmp/quadrotor-experiment.json
 
 位置 RMS 是所有步前样本的三维位置误差模平方均值的平方根，不含末状态。单轴超调以 m 表示；调节时间要求自进入指定绝对误差带后直到最后样本均在带内，且满足最短驻留时间，属于有限观测窗口内的结果。无阶跃、多阶跃、未调节或窗口不足返回空值和原因。实际控制用量分别为推力及各轴力矩的绝对值对时间积分，单位为 N·s 和 N·m·s。比较实验时应保持共同初态、参考、控制器和时序一致。
 
+实验结果沿用 v5 格式，可读取 v1–v5。步序 i 的时间为 i × dt，末时刻为 N × dt，同时兼容旧文件逐步累加的时钟。读写时按版本检查初态、请求与延迟来源、电机转速和实际载荷。对未知机型版本，只检查由记录本身可推导的关系，跳过依赖原机型几何、质量与惯量基准的核对。校验失败不会替换已有结果文件。
+
 ### 可选 C++ 角速度内环
 
 Linux x86-64 上需要 C++17 编译器。原生层只替换机体角速度 PID，位置、定高、姿态和调度仍由 Python 实现；纯 Python 运行无需编译或加载动态库。
@@ -154,4 +158,4 @@ c++ -std=c++17 -O2 -fPIC -shared -fno-fast-math src/quadrotor/native/rate_contro
 PYTHONPATH=src .venv/bin/python examples/native_closed_loop.py /tmp/libquadrotor_rate.so
 ```
 
-`NativeRateController` 显式接收共享库路径，可注入 `CascadedController(rate_controller=...)`；调用方负责关闭实例（推荐 `with`）。控制命令计算失败会回滚控制器及传感器状态；物理推进失败不保证回滚。C ABI 定义见 `src/quadrotor/native/rate_controller.h`，其他平台尚未验证。
+`NativeRateController` 显式接收共享库路径，可注入 `CascadedController(rate_controller=...)`；调用方负责关闭实例（推荐 `with`）。使用 `ClosedLoop.step` 时，控制计算或物理推进抛出异常都会恢复控制器及传感器状态。C ABI 定义见 `src/quadrotor/native/rate_controller.h`，其他平台尚未验证。

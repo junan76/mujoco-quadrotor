@@ -66,14 +66,19 @@ class RotorModel:
         omega = np.clip(requested, p.omega_min, p.omega_max)
         return self._loads(omega, omega != requested)
 
-    def _loads(self, omega, saturated, target=None):
-        squared = omega**2
-        thrusts = self.params.k_f * squared
+    def scaled_load(self, omega, scales=1.):
+        """Compute body load from bounded speeds and per-rotor force factors."""
+        squared = np.square(omega)
+        thrusts = self.params.k_f * squared * scales
         forces = np.zeros((4, 3))
         forces[:, 2] = thrusts
         torque = np.cross(self.positions, forces).sum(axis=0)
-        torque[2] += self.params.k_m * np.dot(REACTION, squared)
+        torque[2] += self.params.k_m * np.dot(REACTION, squared * scales)
         actual = np.array([thrusts.sum(), *torque])
+        return thrusts, actual
+
+    def _loads(self, omega, saturated, target=None):
+        thrusts, actual = self.scaled_load(omega)
         residual = None if target is None else tuple((target - actual).tolist())
         return RotorResult(tuple(omega.tolist()), tuple(thrusts.tolist()),
                            tuple(saturated.tolist()), tuple(actual.tolist()), residual)

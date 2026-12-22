@@ -24,10 +24,14 @@ class SensorConfig:
     rates_std: tuple = (0., 0., 0.)
 
     def __post_init__(self):
+        if isinstance(self.period, (bool, np.bool_)):
+            raise ValueError("period must be numeric")
+        object.__setattr__(self, "period", float(self.period))
         if not np.isfinite(self.period) or self.period <= 0:
             raise ValueError("period must be finite and positive")
         if isinstance(self.seed, bool) or not isinstance(self.seed, Integral) or self.seed < 0:
             raise ValueError("seed must be a nonnegative integer")
+        object.__setattr__(self, "seed", int(self.seed))
         for name in ("position_bias", "velocity_bias", "attitude_bias", "rates_bias",
                      "position_std", "velocity_std", "attitude_std", "rates_std"):
             value = _vector(getattr(self, name), 3, name)
@@ -53,6 +57,14 @@ class StateSensor:
         self.step_index = 0
         self.estimate = None
         self.sample_step = None
+
+    def snapshot(self):
+        return (self.step_index, self.estimate, self.sample_step,
+                deepcopy(self.rng.bit_generator.state))
+
+    def restore(self, snapshot):
+        self.step_index, self.estimate, self.sample_step, rng_state = snapshot
+        self.rng.bit_generator.state = rng_state
 
     def update(self, state):
         state = ControlState(state.position, state.quaternion, state.velocity, state.rates)

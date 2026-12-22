@@ -1,4 +1,4 @@
-"""Deterministic L1/PID experiment definitions and execution."""
+"""Deterministic L1–L4 PID experiment definitions and execution."""
 
 from dataclasses import asdict, dataclass
 import json
@@ -13,6 +13,7 @@ import numpy as np
 
 from . import Simulation, State
 from .closed_loop import ClosedLoop
+from .record_checks import LoadChecks, check_delay, check_initial, check_mass
 from .control import CascadedController, ControlState, Reference
 from .sensors import SensorConfig, StateSensor
 from .uncertainty import Uncertainty
@@ -33,8 +34,18 @@ class Experiment:
     uncertainty: Uncertainty | None = None
 
     def __post_init__(self):
+        if isinstance(self.dt, (bool, np.bool_)):
+            raise ValueError("dt must be numeric")
+        object.__setattr__(self, "dt", float(self.dt))
+        if isinstance(self.motor_tau, (bool, np.bool_)):
+            raise ValueError("motor_tau must be numeric")
+        object.__setattr__(self, "motor_tau", float(self.motor_tau))
+        if isinstance(self.drag_coefficient, (bool, np.bool_)):
+            raise ValueError("drag_coefficient must be numeric")
+        object.__setattr__(self, "drag_coefficient", float(self.drag_coefficient))
         if isinstance(self.steps, bool) or not isinstance(self.steps, Integral) or self.steps <= 0:
             raise ValueError("steps must be a positive integer")
+        object.__setattr__(self, "steps", int(self.steps))
         CascadedController(dt=self.dt)  # Also checks the controller period ratios.
         if self.sensor is not None:
             if not isinstance(self.sensor, SensorConfig):
@@ -87,14 +98,14 @@ def run_experiment(experiment):
         reference = experiment.references[index][1]
         state = sim.state
         motor_before = sim.motors.speeds.tolist() if sim.motors is not None else None
-        command = loop.command(reference)
+        loop.step(reference)
+        command = loop.controller.output
         intervals = loop.controller.intervals
         layers = {name: loop.last_sample_step if sensor is not None and step % interval == 0 else None
                   for name, interval in (("position", intervals[0]), ("altitude", intervals[0]),
                                          ("attitude", intervals[1]), ("rate", intervals[2]))}
-        sim.step(command)
         rotor = sim.last_rotors
-        samples.append(dict(step=step, state=asdict(state), reference=asdict(reference),
+        samples.append(dict(step=step, state=asdict(state) | {"time": step * experiment.dt}, reference=asdict(reference),
                             requested=list(command), allocated=list(rotor.allocated if sim.motors else rotor.actual),
                             applied=sim.data.ctrl.tolist(), saturated=list(rotor.saturated),
                             motor_before=motor_before, motor_target=list(rotor.target_speeds) if sim.motors else None,
@@ -131,7 +142,7 @@ def run_experiment(experiment):
                                              for name in ("__init__.py", "rotors.py", "motors.py", "aerodynamics.py", "sensors.py", "uncertainty.py", "closed_loop.py", "control.py", "experiment.py")}),
                 frames="world Z up; body X forward Y left Z up; quaternion wxyz body to world",
                 units=dict(time="s", position="m", velocity="m/s", rates="rad/s", yaw="rad", thrust="N", torque="N m")),
-                samples=samples, final_state=asdict(sim.state))
+                samples=samples, final_state=asdict(sim.state) | {"time": experiment.steps * experiment.dt})
 
 
 def save_result(result, path):
@@ -160,10 +171,18 @@ def load_result(path):
     return result
 
 
+def _check_time(value, step, dt, accumulated):
+    """Accept canonical step times and the clock used by older MuJoCo logs."""
+    tolerance = min(1e-12, dt / 4)
+    if not np.isfinite(value) or min(abs(value - step * dt), abs(value - accumulated)) > tolerance:
+        raise ValueError(f"step {step}: incorrect time")
+
+
 def _validate_result(result):
-    """Reject malformed or inconsistent version-1 results."""
+    """Reject malformed or inconsistent experiment results."""
     if not isinstance(result, dict) or type(result.get("format_version")) is not int or result["format_version"] not in (1, 2, 3, 4, 5):
         raise ValueError("unsupported result version")
+    i = None
     try:
         json.dumps(result, allow_nan=False)
         scenario = result["scenario"]
@@ -202,10 +221,10 @@ def _validate_result(result):
             elif meta["uncertainty"] is not None:
                 raise ValueError("unexpected uncertainty configuration")
             if not np.isfinite(meta["actual_mass"]) or meta["actual_mass"] <= 0:
-                raise ValueError("invalid mass")
+                raise ValueError("invalid actual_mass")
             inertia = np.asarray(meta["actual_inertia"], dtype=float)
             if inertia.shape != (3,) or not np.isfinite(inertia).all() or np.any(inertia <= 0):
-                raise ValueError("invalid inertia")
+                raise ValueError("invalid actual_inertia")
         for key in ("model", "model_version", "rotor_parameters", "controller", "controller_version",
                     "controller_parameters", "gains", "periods", "random_seed", "software", "frames", "units"):
             if key not in meta:
@@ -221,7 +240,7 @@ def _validate_result(result):
             raise ValueError("invalid controller periods")
         from .rotors import RotorParameters
         from .control import ControlParameters
-        RotorParameters(**meta["rotor_parameters"])
+        params = RotorParameters(**meta["rotor_parameters"])
         ControlParameters(**meta["controller_parameters"])
         if not isinstance(meta["software"].get("source_sha256"), dict) or not meta["software"]["source_sha256"]:
             raise ValueError("missing source hashes")
@@ -232,7 +251,10 @@ def _validate_result(result):
         previous_motor = meta.get("motor_initial") if result["format_version"] >= 2 else None
         intervals = CascadedController(dt=experiment.dt).intervals
         last_estimate = None
-        delayed = [("rotors", [0.]*4, None)] * settings.delay_steps if settings else []
+        if result["format_version"] == 5:
+            check_mass(meta, settings)
+        loads = LoadChecks(meta, params, settings, experiment.dt)
+        accumulated = 0.0
         for i, row in enumerate(rows):
             if type(row["step"]) is not int or row["step"] != i:
                 raise ValueError("non-contiguous sample steps")
@@ -240,15 +262,17 @@ def _validate_result(result):
                 index += 1
             state = State(**row["state"])
             ControlState.from_state(state)
-            if not np.isfinite(state.time) or not np.isclose(state.time, i * experiment.dt, rtol=0, atol=1e-9):
-                raise ValueError("incorrect sample time")
+            if i == 0:
+                check_initial(state, initial)
+            _check_time(state.time, i, experiment.dt, accumulated)
+            accumulated += experiment.dt
             reference = Reference(**row["reference"])
             if reference != references[index][1]:
                 raise ValueError("sample reference differs from scenario")
             for key in ("requested", "allocated", "applied"):
                 value = np.asarray(row[key], dtype=float)
                 if value.shape != (4,) or not np.isfinite(value).all():
-                    raise ValueError("invalid load")
+                    raise ValueError(f"step {i}: invalid {key}")
             if len(row["saturated"]) != 4 or any(type(x) is not bool for x in row["saturated"]):
                 raise ValueError("invalid saturation flags")
             if result["format_version"] >= 2:
@@ -258,12 +282,12 @@ def _validate_result(result):
                         if value is not None:
                             raise ValueError("L1 has no motor state")
                     elif np.asarray(value, dtype=float).shape != (4,) or not np.isfinite(value).all():
-                        raise ValueError("invalid motor state")
+                        raise ValueError(f"step {i}: invalid {key}")
                     elif np.any(np.asarray(value) < meta["rotor_parameters"]["omega_min"]) or np.any(np.asarray(value) > meta["rotor_parameters"]["omega_max"]):
-                        raise ValueError("motor speed outside limits")
+                        raise ValueError(f"step {i}: {key} outside motor limits")
                 if meta["model"] in ("L2", "L3", "L4"):
                     if not np.allclose(row["motor_before"], previous_motor, rtol=0, atol=1e-9):
-                        raise ValueError("motor states do not align")
+                        raise ValueError(f"step {i}: motor_before differs from previous motor_after")
                     previous_motor = row["motor_after"]
             if result["format_version"] >= 3:
                 if meta["model"] in ("L3", "L4"):
@@ -301,30 +325,21 @@ def _validate_result(result):
                     if any(row[key] is not None for key in ("delayed_command", "nominal_target", "voltage_limited", "residual")):
                         raise ValueError("unexpected uncertainty data")
                 else:
-                    record = row["delayed_command"]
-                    incoming = (record["received_mode"], record["received"], record["received_step"])
-                    if incoming[0] not in ("load", "rotors") or incoming[2] != i:
-                        raise ValueError("invalid received command")
-                    vector = np.asarray(incoming[1], dtype=float)
-                    if vector.shape != (4,) or not np.isfinite(vector).all():
-                        raise ValueError("invalid delayed command")
-                    executed = delayed.pop(0) if delayed else incoming
-                    if settings.delay_steps:
-                        delayed.append(incoming)
-                    if (record["executed_mode"], record["executed"], record["source_step"]) != executed:
-                        raise ValueError("invalid delayed command sequence")
+                    check_delay(rows, i, settings.delay_steps)
                     nominal = np.asarray(row["nominal_target"], dtype=float)
                     flags = row["voltage_limited"]
                     if nominal.shape != (4,) or not np.isfinite(nominal).all() or len(flags) != 4 or any(type(x) is not bool for x in flags):
-                        raise ValueError("invalid voltage limit data")
+                        raise ValueError(f"step {i}: invalid nominal_target or voltage_limited")
                     if row["residual"] is not None and (np.asarray(row["residual"]).shape != (4,) or not np.isfinite(row["residual"]).all()):
-                        raise ValueError("invalid allocation residual")
+                        raise ValueError(f"step {i}: invalid residual")
+            loads.check(row)
+        i = None
         final = State(**result["final_state"])
         ControlState.from_state(final)
-        if not np.isfinite(final.time) or not np.isclose(final.time, experiment.steps * experiment.dt, rtol=0, atol=1e-9):
-            raise ValueError("incorrect final time")
+        _check_time(final.time, experiment.steps, experiment.dt, accumulated)
     except (KeyError, TypeError, OverflowError) as error:
-        raise ValueError("invalid experiment result") from error
+        location = f"step {i}" if i is not None else "experiment"
+        raise ValueError(f"{location}: invalid result ({error})") from error
 
 
 def evaluate(result, axis=2, band=.05, dwell=1.):

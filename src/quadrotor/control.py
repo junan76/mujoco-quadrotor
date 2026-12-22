@@ -46,6 +46,9 @@ class Reference:
     yaw: float = 0.
 
     def __post_init__(self):
+        if isinstance(self.yaw, (bool, np.bool_)):
+            raise ValueError("yaw must be numeric")
+        object.__setattr__(self, "yaw", float(self.yaw))
         object.__setattr__(self, "position", tuple(_vector(self.position, 3, "position")))
         if not np.isfinite(self.yaw):
             raise ValueError("yaw must be finite")

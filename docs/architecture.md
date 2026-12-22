@@ -81,3 +81,7 @@ docs/                        跨变更设计和路线图
 ## 可选原生控制内环
 
 `native/rate_controller.cpp` 通过版本化 C ABI 提供独立的机体系角速度 PID；`NativeRateController` 使用显式路径加载动态库并管理实例生命周期。`CascadedController` 可注入符合 `update/reset/snapshot/restore` 的内环，调用者负责释放；默认仍为 Python 内环。`ClosedLoop.command` 对调度器、各层和传感器建立快照，控制计算异常时恢复；物理步进不在此事务范围。首版仅验证 Linux x86-64 C++17，不表示完整飞控已移植。
+
+## 闭环步进与重试
+
+实验和桌面闭环共用 `ClosedLoop.step(reference)`。每步在采样前保存传感器随机状态、保持值、控制器数值快照和 MuJoCo 积分状态。若控制计算或物理步抛出异常，恢复这些状态以及旋翼结果、延迟队列和电机历史，向调用者传播异常。修正输入后可在同一步重试。记录和显示仅在成功后执行，观察回调失败不回滚已完成的步。单独调用 `command` 时，传感器和控制器独立前进，调用者自行负责时序。

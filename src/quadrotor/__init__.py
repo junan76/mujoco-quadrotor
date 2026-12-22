@@ -1,4 +1,6 @@
-"""L0 and L1 quadrotor simulation."""
+"""L0–L4 quadrotor simulation."""
+
+from contextlib import contextmanager
 
 from dataclasses import dataclass
 from pathlib import Path
@@ -6,7 +8,7 @@ from pathlib import Path
 import mujoco
 import numpy as np
 
-from .rotors import REACTION, RotorModel, RotorParameters, RotorResult, vector4
+from .rotors import RotorModel, RotorParameters, RotorResult, vector4
 from .motors import MotorDynamics
 from .aerodynamics import _vector3, drag_force
 from .uncertainty import Uncertainty
@@ -128,6 +130,28 @@ class Simulation:
         return State(d.time, tuple(d.qpos[:3]), tuple(d.qpos[3:]),
                      tuple(d.qvel[:3]), tuple(d.qvel[3:]))
 
+    @contextmanager
+    def _rollback_on_failure(self):
+        """Checkpoint integration inputs; ancillary snapshots are replaced, not mutated."""
+        fields = mujoco.mjtState.mjSTATE_INTEGRATION
+        saved = np.empty(mujoco.mj_stateSize(self.model, fields))
+        mujoco.mj_getState(self.model, self.data, saved, fields)
+        history = (self.last_rotors, self.last_drag, self.last_air_velocity,
+                   self.command_step, self.last_command, self._delay_queue)
+        speeds = self.motors.speeds if self.motors is not None else None
+        try:
+            yield
+        except Exception:
+            (self.last_rotors, self.last_drag, self.last_air_velocity,
+             self.command_step, self.last_command, self._delay_queue) = history
+            if self.motors is not None:
+                self.motors.speeds = speeds
+            mujoco.mj_setState(self.model, self.data, saved, fields)
+            # Refresh transforms without evaluating the external force that failed.
+            mujoco.mj_kinematics(self.model, self.data)
+            mujoco.mj_comPos(self.model, self.data)
+            raise
+
     def step(self, command) -> State:
         """Advance one step with [thrust, roll, pitch, yaw] in N and N m."""
         if self.uncertainty is not None:
@@ -137,8 +161,10 @@ class Simulation:
         if self.motors is not None:
             allocated = self.rotors.allocate(command)
             return self._advance_motors(allocated)
-        self.last_rotors = self.rotors.allocate(command)
-        return self._advance(self.last_rotors.actual)
+        result = self.rotors.allocate(command)
+        state = self._advance(result.actual)
+        self.last_rotors = result
+        return state
 
     def step_rotors(self, speeds) -> State:
         """Drive L1 directly with FL, FR, RL, RR speed magnitudes in rad/s."""
@@ -148,8 +174,10 @@ class Simulation:
             raise ValueError("step_rotors requires L1")
         if self.motors is not None:
             return self._advance_motors(self.rotors.forward(speeds))
-        self.last_rotors = self.rotors.forward(speeds)
-        return self._advance(self.last_rotors.actual)
+        result = self.rotors.forward(speeds)
+        state = self._advance(result.actual)
+        self.last_rotors = result
+        return state
 
     def _delayed_step(self, mode, values):
         incoming = (mode, tuple(vector4(values)), self.command_step)
@@ -179,20 +207,11 @@ class Simulation:
 
     def _advance_motors(self, allocated):
         target, next_speed, voltage_flags = self.motors.candidate(allocated.speeds)
-        actual = self.rotors.forward(next_speed)
-        thrusts = np.asarray(actual.thrusts)
-        if self.uncertainty is not None:
-            scales = np.asarray(self.uncertainty.motor_scales)
-            with np.errstate(over="ignore", invalid="ignore"):
-                thrusts = thrusts * scales
-                forces = np.column_stack((np.zeros(4), np.zeros(4), thrusts))
-                torque = np.cross(self.rotors.positions, forces).sum(axis=0)
-                torque[2] += self.rotors.params.k_m * np.dot(REACTION, next_speed**2 * scales)
-                load = np.array([thrusts.sum(), *torque])
-            if not np.isfinite(load).all():
-                raise ValueError("actual rotor load is not representable")
-        else:
-            load = actual.actual
+        scales = self.uncertainty.motor_scales if self.uncertainty else (1.,)*4
+        with np.errstate(over="ignore", invalid="ignore"):
+            thrusts, load = self.rotors.scaled_load(next_speed, scales)
+        if not np.isfinite(load).all():
+            raise ValueError("actual rotor load is not representable")
         snapshot = MotorResult(tuple(target), tuple(next_speed), allocated.saturated,
                                allocated.actual, tuple(load), allocated.residual,
                                tuple(allocated.speeds), tuple(bool(x) for x in voltage_flags), tuple(thrusts))

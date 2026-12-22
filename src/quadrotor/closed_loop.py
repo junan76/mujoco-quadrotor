@@ -1,7 +1,7 @@
 """Adapter between numerical control and a simulation instance."""
 
 import numpy as np
-from copy import deepcopy
+from contextlib import contextmanager
 
 from .control import CascadedController, ControlState
 
@@ -27,26 +27,36 @@ class ClosedLoop:
         self.last_measurement = self.last_estimate = self.last_sample_step = None
         return state
 
-    def command(self, reference):
+    def _command(self, reference):
         """Calculate the command for the next physics step."""
         result = self.simulation.last_rotors
         residual = result.residual if result is not None and result.residual is not None else (0.,)*4
         state = ControlState.from_state(self.simulation.state)
-        sensor_snapshot = deepcopy(self.sensor.__dict__) if self.sensor is not None else None
+        if self.sensor is not None:
+            state, self.last_measurement, self.last_sample_step = self.sensor.update(state)
+            self.last_estimate = state
+        return self.controller.update(state, reference, residual)
+
+    @contextmanager
+    def _rollback_on_failure(self):
+        sensor_snapshot = self.sensor.snapshot() if self.sensor is not None else None
         controller_snapshot = self.controller.snapshot()
         previous = (self.last_measurement, self.last_estimate, self.last_sample_step)
         try:
-            if self.sensor is not None:
-                state, self.last_measurement, self.last_sample_step = self.sensor.update(state)
-                self.last_estimate = state
-            return self.controller.update(state, reference, residual)
+            yield
         except Exception:
             self.controller.restore(controller_snapshot)
             if self.sensor is not None:
-                self.sensor.__dict__.clear()
-                self.sensor.__dict__.update(sensor_snapshot)
+                self.sensor.restore(sensor_snapshot)
             self.last_measurement, self.last_estimate, self.last_sample_step = previous
             raise
 
+    def command(self, reference):
+        """Advance only the sensor and controller, for standalone use."""
+        with self._rollback_on_failure():
+            return self._command(reference)
+
     def step(self, reference):
-        return self.simulation.step(self.command(reference))
+        """Commit one complete closed-loop step, or restore its entry state."""
+        with self._rollback_on_failure(), self.simulation._rollback_on_failure():
+            return self.simulation.step(self._command(reference))

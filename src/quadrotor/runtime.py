@@ -8,6 +8,15 @@ from . import Simulation, State
 
 def run(sim: Simulation, commands, *, viewer=False, observe=None) -> State:
     """Apply one command per step. Pass observe(state) to record each step."""
+    return _run(sim, commands, sim.step, viewer, observe)
+
+
+def run_closed_loop(loop, references, *, viewer=False, observe=None) -> State:
+    """Apply each reference as one complete closed-loop step."""
+    return _run(loop.simulation, references, loop.step, viewer, observe)
+
+
+def _run(sim, inputs, advance, viewer, observe):
     if viewer:
         from .display import open_window
 
@@ -19,10 +28,10 @@ def run(sim: Simulation, commands, *, viewer=False, observe=None) -> State:
     initial_time = state.time
     with display as window:
         start = next_frame = perf_counter()
-        for command in commands:
+        for value in inputs:
             if window is not None and not window.is_running():
                 break
-            state = sim.step(command)
+            state = advance(value)
             if observe is not None:
                 observe(state)
             if window is not None:

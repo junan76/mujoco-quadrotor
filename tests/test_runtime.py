@@ -6,7 +6,7 @@ import sys
 import pytest
 
 from quadrotor import Simulation
-from quadrotor.runtime import run
+from quadrotor.runtime import run, run_closed_loop
 
 
 @pytest.mark.parametrize("options", [[], ["--model", "L1"]])
@@ -76,7 +76,7 @@ def test_desktop_pid_matches_headless():
         loop.reset(State(position=(.3, -.3, 2.2)))
         reference = Reference()
         history = []
-        run(sim, (loop.command(reference) for _ in range(2000)),
+        run_closed_loop(loop, [reference] * 2000,
             viewer=viewer, observe=history.append)
         histories.append(history)
     assert len(histories[0]) == len(histories[1]) == 2000

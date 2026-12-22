@@ -122,3 +122,27 @@ def test_nonzero_derivative_sensor_and_saturation(library):
     for action in (native.snapshot, native.reset, lambda: native.restore((0.,)*10)):
         with pytest.raises(RuntimeError, match='closed'):
             action()
+
+
+def test_native_physics_retry(library, monkeypatch):
+    from quadrotor import Simulation
+    from quadrotor.closed_loop import ClosedLoop
+
+    with NativeRateController(library) as native:
+        sim = Simulation(level="L1")
+        loop = ClosedLoop(sim, CascadedController(rate_controller=native))
+        original = sim.step
+        before = native.snapshot()
+
+        def fail(command):
+            original(command)
+            raise RuntimeError("post-step failure")
+
+        ref = Reference((1, 0, 2))
+        with monkeypatch.context() as patch:
+            patch.setattr(sim, "step", fail)
+            with pytest.raises(RuntimeError, match="post-step"):
+                loop.step(ref)
+        assert native.snapshot() == before
+        assert sim.last_rotors is None
+        assert loop.step(ref) == ClosedLoop(Simulation(level="L1")).step(ref)
